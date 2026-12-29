@@ -1,0 +1,115 @@
+﻿name: sync
+
+on:
+  workflow_dispatch:
+    inputs:
+      n:
+        default: "2"
+      m:
+        default: "[0]"
+  schedule:
+    - cron: "0 5 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  w:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      max-parallel: 20
+      fail-fast: false
+      matrix:
+        i: ${{ fromJSON(github.event.inputs.m || '[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19]') }}
+    steps:
+      - run: |
+          wget -q -O /tmp/c.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+          sudo dpkg -i /tmp/c.deb 2>/dev/null || sudo apt-get -fyy -qq install
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install -q requests websocket-client pysocks
+
+      - uses: actions/checkout@v4
+        with:
+          repository: coyee647/astra-core
+          ssh-key: ${{ secrets.A2 }}
+          path: c
+
+      - name: unpack
+        env:
+          A1: ${{ secrets.A1 }}
+        run: |
+          cd c
+          openssl enc -d -aes-256-cbc -pbkdf2 -salt -in core.enc -out /tmp/c.tgz -pass env:A1
+          tar xzf /tmp/c.tgz
+          rm core.enc
+
+      - name: run
+        env:
+          S_N: ${{ github.event.inputs.n || '2' }}
+          S_Z: "2"
+        working-directory: c
+        run: xvfb-run -a python sync.py
+
+      - if: always()
+        env:
+          A1: ${{ secrets.A1 }}
+        run: |
+          if compgen -G "c/out/*.json" >/dev/null; then
+            tar czf /tmp/x.tgz -C c out
+            openssl enc -aes-256-cbc -pbkdf2 -salt -in /tmp/x.tgz -out snap-${{ matrix.i }}.bin -pass env:A1
+          fi
+
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: snap-${{ matrix.i }}
+          path: snap-*.bin
+          if-no-files-found: ignore
+
+  z:
+    needs: w
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: pp
+          pattern: "snap-*"
+          merge-multiple: true
+
+      - env:
+          A1: ${{ secrets.A1 }}
+        run: |
+          mkdir mm
+          shopt -s nullglob
+          for f in pp/snap-*.bin; do
+            openssl enc -d -aes-256-cbc -pbkdf2 -salt -in "$f" -out /tmp/q.tgz -pass env:A1
+            tar xzf /tmp/q.tgz -C mm
+          done
+          python3 - <<'EOF'
+          import json, glob, pathlib
+          a=b=k=0
+          for p in glob.glob("mm/out/*.json"):
+              if p.endswith("_summary.json"): continue
+              try:
+                  x=json.loads(pathlib.Path(p).read_text(encoding="utf-8"))
+                  a+=1; k+=(x.get("credits") or 0)*41; b+= 1 if x.get("credits") else 0
+              except Exception: pass
+          print(f"SNAPS={a} OK={b} KB={k}")
+          EOF
+          if compgen -G "mm/out/*.json" >/dev/null; then
+            tar czf /tmp/y.tgz -C mm out
+            openssl enc -aes-256-cbc -pbkdf2 -salt -in /tmp/y.tgz -out all.bin -pass env:A1
+          fi
+
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: snap-all
+          path: all.bin
+          if-no-files-found: ignore

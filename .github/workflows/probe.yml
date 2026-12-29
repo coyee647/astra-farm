@@ -1,0 +1,41 @@
+name: check
+
+on:
+  workflow_dispatch: null
+
+permissions:
+  contents: read
+
+jobs:
+  p:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - run: |
+          wget -q -O /tmp/c.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+          sudo dpkg -i /tmp/c.deb 2>/dev/null || sudo apt-get -fyy -qq install
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install -q requests websocket-client pysocks
+
+      - uses: actions/checkout@v4
+        with:
+          repository: coyee647/astra-core
+          ssh-key: ${{ secrets.A2 }}
+          path: c
+
+      - env:
+          A1: ${{ secrets.A1 }}
+        run: |
+          cd c
+          openssl enc -d -aes-256-cbc -pbkdf2 -salt -in core.enc -out /tmp/c.tgz -pass env:A1
+          tar xzf /tmp/c.tgz
+          rm core.enc
+
+      - run: |
+          cd c
+          timeout 100 python probe.py || true
+          echo "probe finished (rc=$?)"
